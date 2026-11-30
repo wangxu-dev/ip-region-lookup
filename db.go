@@ -32,8 +32,18 @@ func openDB(dir string) (*service.Ip2Region, error) {
 	return service.NewIp2RegionWithPath(v4, v6)
 }
 
+const xdbMaxAge = 24 * time.Hour
+
+func xdbExpired(mod, now time.Time) bool {
+	return now.Sub(mod) >= xdbMaxAge
+}
+
 func ensureXDB(dir, name, url string) (string, error) {
 	dest := filepath.Join(dir, name)
+	if st, err := os.Stat(dest); err == nil && !xdbExpired(st.ModTime(), time.Now()) && xdb.VerifyFromFile(dest) == nil {
+		log.Printf("%s: updated %s ago, skip download", name, time.Since(st.ModTime()).Round(time.Minute))
+		return dest, nil
+	}
 	if err := pullXDB(url, dest); err != nil {
 		if verifyErr := xdb.VerifyFromFile(dest); verifyErr != nil {
 			return "", fmt.Errorf("%s: %w", name, err)
@@ -49,7 +59,7 @@ func pullXDB(url, dest string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 3 * time.Minute}
+	client := &http.Client{Timeout: 60 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
