@@ -67,17 +67,20 @@ func (a *authFile) reload() {
 	a.keys = keys
 	a.mod = st.ModTime()
 	a.size = st.Size()
-	a.ready = len(allow) > 0 && len(keys) > 0
+	a.ready = len(allow) > 0 || len(keys) > 0
 }
 
 func (a *authFile) allowed(ip, token string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reload()
-	if !a.ready || ip == "" || len(token) != 64 || !isLowerHex(token) {
+	if !a.ready {
 		return false
 	}
-	if _, ok := a.allow[ip]; !ok {
+	if _, ok := a.allow[ip]; ok {
+		return true
+	}
+	if len(token) != 64 || !isLowerHex(token) {
 		return false
 	}
 	sum := sha256.Sum256([]byte(token))

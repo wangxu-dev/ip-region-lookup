@@ -67,22 +67,31 @@ func TestHTTP(t *testing.T) {
 		t.Fatalf("%s", rec.Body.String())
 	}
 
-	bad := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"1.1.1.1"}`))
-	bad.RemoteAddr = "203.0.113.9:1"
-	bad.Header.Set("Authorization", "Bearer "+token)
+	byKey := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"1.1.1.1"}`))
+	byKey.RemoteAddr = "203.0.113.9:1"
+	byKey.Header.Set("Authorization", "Bearer "+token)
 	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, bad)
-	if rec.Code != 404 || rec.Body.Len() != 0 {
-		t.Fatalf("reject code %d body %q", rec.Code, rec.Body.String())
+	s.ServeHTTP(rec, byKey)
+	if rec.Code != 200 {
+		t.Fatalf("key only code %d body %q", rec.Code, rec.Body.String())
 	}
 
-	shortKey := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"1.1.1.1"}`))
-	shortKey.RemoteAddr = "203.0.113.8:1"
-	shortKey.Header.Set("Authorization", "Bearer abc")
+	byIP := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"1.1.1.1"}`))
+	byIP.RemoteAddr = "203.0.113.8:1"
+	byIP.Header.Set("Authorization", "Bearer abc")
 	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, shortKey)
+	s.ServeHTTP(rec, byIP)
+	if rec.Code != 200 {
+		t.Fatalf("ip only code %d body %q", rec.Code, rec.Body.String())
+	}
+
+	neither := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"1.1.1.1"}`))
+	neither.RemoteAddr = "203.0.113.9:1"
+	neither.Header.Set("Authorization", "Bearer abc")
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, neither)
 	if rec.Code != 404 || rec.Body.Len() != 0 {
-		t.Fatalf("short key %d %q", rec.Code, rec.Body.String())
+		t.Fatalf("reject code %d body %q", rec.Code, rec.Body.String())
 	}
 
 	miss := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"ip":"nope"}`))
