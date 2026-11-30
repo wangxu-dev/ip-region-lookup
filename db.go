@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/service"
@@ -21,18 +24,35 @@ const (
 )
 
 func openDB(dir string) (*service.Ip2Region, error) {
-	v4, err := ensureXDB(dir, v4Name, v4URL)
-	if err != nil {
-		return nil, err
+	var v4, v6 string
+	var v4Err, v6Err error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		v4, v4Err = ensureXDB(dir, v4Name, v4URL)
+	}()
+	go func() {
+		defer wg.Done()
+		v6, v6Err = ensureXDB(dir, v6Name, v6URL)
+	}()
+	wg.Wait()
+	if v4Err != nil {
+		return nil, v4Err
 	}
-	v6, err := ensureXDB(dir, v6Name, v6URL)
-	if err != nil {
-		return nil, err
+	if v6Err != nil {
+		return nil, v6Err
 	}
 	return service.NewIp2RegionWithPath(v4, v6)
 }
 
-const xdbMaxAge = 24 * time.Hour
+const (
+	xdbMaxAge              = 24 * time.Hour
+	downloadParallel       = 8
+	minXDBBytes      int64 = 1 << 20
+)
+
+var httpClient = &http.Client{Timeout: 60 * time.Minute}
 
 func xdbExpired(mod, now time.Time) bool {
 	return now.Sub(mod) >= xdbMaxAge
@@ -55,40 +75,141 @@ func ensureXDB(dir, name, url string) (string, error) {
 
 func pullXDB(url, dest string) error {
 	tmp := dest + ".tmp"
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 60 * time.Minute}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
-	}
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	n, copyErr := io.Copy(f, resp.Body)
-	closeErr := f.Close()
-	if copyErr != nil {
+	if err := downloadFile(url, tmp); err != nil {
 		os.Remove(tmp)
-		return copyErr
-	}
-	if closeErr != nil {
-		os.Remove(tmp)
-		return closeErr
-	}
-	if n < 1<<20 {
-		os.Remove(tmp)
-		return fmt.Errorf("file too small: %d bytes", n)
+		return err
 	}
 	if err := xdb.VerifyFromFile(tmp); err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, dest)
+}
+
+func downloadFile(url, dst string) error {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Range", "bytes=0-0")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return writeAll(dst, resp.Body)
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	total, ok := contentTotal(resp.Header.Get("Content-Range"))
+	io.Copy(io.Discard, resp.Body)
+	if !ok || total < minXDBBytes {
+		return fmt.Errorf("bad content length %d", total)
+	}
+	return downloadRanges(url, dst, total, downloadParallel)
+}
+
+func contentTotal(h string) (int64, bool) {
+	i := strings.LastIndex(h, "/")
+	if i < 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(h[i+1:], 10, 64)
+	return n, err == nil && n > 0
+}
+
+func downloadRanges(url, dst string, total int64, parts int) error {
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Truncate(total); err != nil {
+		return err
+	}
+	if parts < 1 {
+		parts = 1
+	}
+	part := total / int64(parts)
+	var wg sync.WaitGroup
+	errs := make(chan error, parts)
+	for i := 0; i < parts; i++ {
+		start := int64(i) * part
+		end := start + part - 1
+		if i == parts-1 {
+			end = total - 1
+		}
+		wg.Add(1)
+		go func(start, end int64) {
+			defer wg.Done()
+			if err := fetchRange(url, f, start, end); err != nil {
+				errs <- err
+			}
+		}(start, end)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		return err
+	}
+	return nil
+}
+
+func fetchRange(url string, f *os.File, start, end int64) error {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	w := &sectionWriter{f: f, off: start}
+	n, err := io.Copy(w, resp.Body)
+	if err != nil {
+		return err
+	}
+	if n != end-start+1 {
+		return fmt.Errorf("short read %d, want %d", n, end-start+1)
+	}
+	return nil
+}
+
+type sectionWriter struct {
+	f   *os.File
+	off int64
+}
+
+func (w *sectionWriter) Write(p []byte) (int, error) {
+	n, err := w.f.WriteAt(p, w.off)
+	w.off += int64(n)
+	return n, err
+}
+
+func writeAll(dst string, r io.Reader) error {
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(f, r)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n < minXDBBytes {
+		return fmt.Errorf("file too small: %d bytes", n)
+	}
+	return nil
 }
