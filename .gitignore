@@ -1,0 +1,5 @@
+/ip-region-lookup
+.agent/
+*.xdb
+*.xdb.tmp
+auth.txt

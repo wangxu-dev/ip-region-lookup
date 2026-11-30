@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly restart of ip-region-lookup
+
+[Timer]
+OnCalendar=*-*-* 00:00:00
+Persistent=true
+Unit=ip-region-lookup-restart.service
+
+[Install]
+WantedBy=timers.target

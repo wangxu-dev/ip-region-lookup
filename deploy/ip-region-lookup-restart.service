@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart ip-region-lookup so it pulls the address databases
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart ip-region-lookup.service
