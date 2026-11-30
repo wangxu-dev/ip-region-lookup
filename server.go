@@ -30,11 +30,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IP string `json:"ip"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+	err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+	if err != nil && err != io.EOF {
 		writeLocation(w, nil)
 		return
 	}
-	region, err := s.db.Search(strings.TrimSpace(body.IP))
+	ip := strings.TrimSpace(body.IP)
+	if ip == "" {
+		ip = peerIPv4(r.RemoteAddr)
+	}
+	region, err := s.db.Search(ip)
 	if err != nil || strings.TrimSpace(region) == "" {
 		writeLocation(w, nil)
 		return

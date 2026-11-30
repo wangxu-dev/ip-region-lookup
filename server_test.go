@@ -113,3 +113,32 @@ type fakeDB struct {
 func (f fakeDB) Search(any) (string, error) {
 	return f.region, f.err
 }
+
+func TestEmptyBodyUsesPeer(t *testing.T) {
+	token := strings.Repeat("ab", 32)
+	sum := sha256.Sum256([]byte(token))
+	dir := t.TempDir()
+	auth := filepath.Join(dir, "auth.txt")
+	if err := os.WriteFile(auth, []byte(hex.EncodeToString(sum[:])+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db := &captureDB{}
+	s := &server{auth: &authFile{path: auth}, db: db}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.RemoteAddr = "203.0.113.8:40000"
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != 200 || db.ip != "203.0.113.8" {
+		t.Fatalf("code %d ip %v body %s", rec.Code, db.ip, rec.Body.String())
+	}
+}
+
+type captureDB struct {
+	ip any
+}
+
+func (c *captureDB) Search(ip any) (string, error) {
+	c.ip = ip
+	return "中国|广东省|广州市|电信|CN", nil
+}
