@@ -3,11 +3,11 @@ set -eu
 cd "$(dirname "$0")"
 dir=$(pwd)
 sed "s#@DIR@#$dir#g" deploy/ip-region-lookup.service > /etc/systemd/system/ip-region-lookup.service
-install -m 644 deploy/ip-region-lookup-restart.service /etc/systemd/system/ip-region-lookup-restart.service
-install -m 644 deploy/ip-region-lookup.timer /etc/systemd/system/ip-region-lookup.timer
+systemctl daemon-reload
+systemctl disable --now ip-region-lookup.timer 2>/dev/null || true
+rm -f /etc/systemd/system/ip-region-lookup.timer /etc/systemd/system/ip-region-lookup-restart.service
 systemctl daemon-reload
 systemctl enable ip-region-lookup.service
-systemctl enable --now ip-region-lookup.timer
 if [ -x "$dir/ip-region-lookup" ]; then
   systemctl restart ip-region-lookup.service
 fi
