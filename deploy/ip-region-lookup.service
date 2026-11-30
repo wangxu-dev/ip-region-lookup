@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 WorkingDirectory=@DIR@
-ExecStart=@DIR@/ip-region-lookup -listen :8080
+ExecStart=@DIR@/ip-region-lookup -listen :2658
 Restart=on-failure
 RestartSec=3s
 
