@@ -19,6 +19,6 @@ Authorization: Bearer <64位原文>
 
 通过后固定 `200`：`{"location":{"countryCode":"CN","country":"中国","region":"广东省","city":"广州市"}}`。查不到是 `{"location":null}`。路径或方法不对，也是空 `404`。
 
-在服务器上进入已经建好的目录，执行 `./install.sh`。脚本不新建目录，systemd 的工作目录就是这个目录，监听 `:2658`。每天 00:00（服务器本地时间）重启。如果当时机器是关的，下次开机时 systemd 会补跑这一次。地址库文件的修改时间就是上次拉取成功的时间，未满 24 小时不再下载。GitHub Actions 在 `main` 的代码变更时编译，把二进制上传到 `/root/test/ip-region-lookup` 并重启。
+在服务器上进入已经建好的目录，执行 `./install.sh`。脚本不新建目录，systemd 的工作目录就是这个目录，监听 `:2658`。地址库不由进程下载。GitHub Actions 每天 00:00（北京时间）从上游拉取两份库，SCP 到这个目录后重启服务。进程只读取本地文件。GitHub Actions 在 `main` 的代码变更时编译，把二进制上传到 `/root/test/ip-region-lookup` 并重启。
 
 Actions 只需要两个 secret：`CD_HOST`（服务器地址）、`CD_SSH_KEY`（能登录 root 的私钥）。

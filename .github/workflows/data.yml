@@ -1,0 +1,30 @@
+name: data
+
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: download and scp
+        env:
+          CD_SSH_KEY: ${{ secrets.CD_SSH_KEY }}
+          CD_HOST: ${{ secrets.CD_HOST }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o ip2region_v4.xdb https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb
+          curl -fsSL -o ip2region_v6.xdb https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v6.xdb
+          ls -lh ip2region_v4.xdb ip2region_v6.xdb
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$CD_SSH_KEY" > ~/.ssh/id
+          chmod 600 ~/.ssh/id
+          dest=root@"$CD_HOST"
+          path=/root/test/ip-region-lookup
+          ssh_opts="-i $HOME/.ssh/id -o StrictHostKeyChecking=accept-new"
+          start=$(date +%s)
+          scp $ssh_opts ip2region_v4.xdb ip2region_v6.xdb "$dest:$path/"
+          echo "SCP_SECONDS=$(( $(date +%s) - start ))"
+          ssh $ssh_opts "$dest" "rm -f '$path'/*.xdb.tmp && systemctl restart ip-region-lookup"
