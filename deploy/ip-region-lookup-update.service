@@ -1,0 +1,10 @@
+[Unit]
+Description=Update IP region databases
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/download.sh --restart
+TimeoutStartSec=30min

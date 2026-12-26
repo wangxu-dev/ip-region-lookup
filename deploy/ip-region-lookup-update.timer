@@ -1,0 +1,9 @@
+[Unit]
+Description=Update IP region databases weekly
+
+[Timer]
+OnCalendar=Mon *-*-* 04:00:00 Asia/Shanghai
+Persistent=true
+
+[Install]
+WantedBy=timers.target
